@@ -229,7 +229,7 @@ img{display:block}
 <aside class="leg" id="leg" hidden></aside>
 <script>
 // WiseMan: i dati stanno nel repository privato GR1S0/wiseman-data, letto e scritto con l'API di GitHub.
-// Il Mac scrive indice.json, testi.json, schede/, img/, edizioni/. L'app scrive solo decisioni/<id>.json (un file
+// Il Mac scrive indice.json, testi.json, schede/, img/. L'app scrive solo decisioni/<id>.json (un file
 // nuovo per decisione, mai riscritto) e cantieri.json. Copia locale in IndexedDB: l'app si apre subito e offline.
 window.WM = (() => {
   const CFG_KEY = 'wm-gh';
@@ -301,15 +301,15 @@ window.WM = (() => {
   }
 
   /* ---------- stato ---------- */
-  // st: indice (schede), testi, edizione (l'ultima), edizioni (data -> sha di tutte), decisioni (id -> decisione già su GitHub), cantieri (+sha)
-  let st = {indice: {schede: {}}, testi: {}, edizione: null, edizioni: {}, decisioni: {}, cantieri: {}, cantSha: null, temi: {temi: []}, pulled: 0};
+  // st: indice (schede), testi, decisioni (id -> decisione già su GitHub), cantieri (+sha)
+  let st = {indice: {schede: {}}, testi: {}, decisioni: {}, cantieri: {}, cantSha: null, temi: {temi: []}, pulled: 0};
   let outbox = []; // decisioni non ancora partite: {id, d, after}
   const listeners = new Set();
   const emit = () => listeners.forEach(f => { try { f(); } catch (e) { console.error(e); } });
 
   async function pull() {
-    const [indice, testi, eds, decs, cant, temi, arr] = await Promise.all([
-      rawJson('indice.json', {schede: {}}), rawJson('testi.json', {}), list('edizioni'), list('decisioni'), getWithSha('cantieri.json'),
+    const [indice, testi, decs, cant, temi, arr] = await Promise.all([
+      rawJson('indice.json', {schede: {}}), rawJson('testi.json', {}), list('decisioni'), getWithSha('cantieri.json'),
       rawJson('temi.json', {temi: []}), list('arrivi')]);
     // gli arrivi dal telefono degli ultimi 14 giorni, con la risposta del Mac quando c'è
     const arrivi = {}, old = Date.now() - 14 * 864e5;
@@ -320,18 +320,15 @@ window.WM = (() => {
       a[k] = prev[k] && prev[k + 'Sha'] === f.sha ? prev[k] : await rawJson('arrivi/' + f.name, null);
       a[k + 'Sha'] = f.sha;
     }
-    const last = eds.map(f => f.name).sort().pop();
-    const edizione = last ? (st.edizione && st.edizione._file === last && st.edizione._sha === eds.find(f => f.name === last).sha
-      ? st.edizione : Object.assign(await rawJson('edizioni/' + last, null) || {}, {_file: last, _sha: eds.find(f => f.name === last).sha})) : null;
     // decisioni già mandate ma non ancora applicate dal Mac
     const decisioni = {};
     for (const f of decs) {
       const id = f.name.slice(0, -5), c = indice.schede[id];
-      if (!c || c.stato !== 'anticamera') continue;
+      if (!c || (c.stato !== 'anticamera' && c.stato !== 'backup')) continue;
       decisioni[id] = (st.decisioni[id] && st.decisioni[id]._sha === f.sha) ? st.decisioni[id] : Object.assign(await rawJson('decisioni/' + f.name, {}), {_sha: f.sha});
     }
-    const edizioni = {}; for (const f of eds) edizioni[f.name.slice(0, -5)] = f.sha;
-    st = Object.assign(st, {indice, testi, edizione, edizioni, decisioni, cantieri: (cant.data && cant.data.cantieri) || {}, cantSha: cant.sha, temi, arrivi, pulled: Date.now()});
+    delete st.edizione; delete st.edizioni;  // rimasti nella copia locale da quando c'erano le edizioni
+    st = Object.assign(st, {indice, testi, decisioni, cantieri: (cant.data && cant.data.cantieri) || {}, cantSha: cant.sha, temi, arrivi, pulled: Date.now()});
     await set('st', st);
     emit();
   }
@@ -367,7 +364,7 @@ window.WM = (() => {
   function decisione(id) {
     const o = outbox.find(x => x.id === id); if (o) return Object.assign({pending: true}, o.d);
     const c = st.indice.schede[id];
-    if (c && c.stato !== 'anticamera') return Object.assign({applied: true}, c.decisione || {decisione: c.stato === 'scartata' ? 'scarta' : 'tieni'});
+    if (c && c.stato !== 'anticamera' && c.stato !== 'backup') return Object.assign({applied: true}, c.decisione || {decisione: c.stato === 'scartata' ? 'scarta' : 'tieni'});
     return st.decisioni[id] || null;
   }
 
@@ -420,23 +417,6 @@ window.WM = (() => {
     }
   }
   const pendingCant = new Map();
-
-  /* ---------- edizioni passate: caricate quando le apri, con copia locale ---------- */
-  const eds = {}, edLoading = {};
-  function edizione(data) { // subito, se c'è; altrimenti null e la carica (poi emit)
-    if (st.edizione && st.edizione.data === data) return st.edizione;
-    const sha = (st.edizioni || {})[data], e = eds[data];
-    if (e && (!sha || e._sha === sha)) return e;
-    if (!edLoading[data]) edLoading[data] = (async () => {
-      let x = await get('ed:' + data);
-      if (!x || (sha && x._sha !== sha)) {
-        try { x = Object.assign(await rawJson('edizioni/' + data + '.json', null) || {}, {_sha: sha}); set('ed:' + data, x); }
-        catch (err) { x = x || {_err: err.code || 'net'}; }
-      }
-      eds[data] = x; delete edLoading[data]; emit();
-    })();
-    return e || null;
-  }
 
   /* ---------- immagini e note, con copia locale ---------- */
   const urls = {};
@@ -499,7 +479,7 @@ window.WM = (() => {
   function forget() { localStorage.removeItem(CFG_KEY); }
 
   return {CFG_KEY, start, pull, on: f => (listeners.add(f), () => listeners.delete(f)), get state() { return st; },
-    decide, undo, decisione, saveCantiere, edizione, img, note, forget, UNDO_MS, condivisi, condiviso, manda, lascia};
+    decide, undo, decisione, saveCantiere, img, note, forget, UNDO_MS, condivisi, condiviso, manda, lascia};
 })();
 </script>
 <script>
@@ -548,7 +528,7 @@ window.WM_LOCK = (() => {
         <button class="link" type="button" data-a="use-code">Usa il codice</button>
       </div>
       <form data-v="code" autocomplete="off" hidden>
-        <p>Inserisci il codice per aprire l'edizione.</p>
+        <p>Inserisci il codice per aprire WiseMan.</p>
         <input type="password" inputmode="numeric" pattern="[0-9]*" maxlength="${n}" autocomplete="off" aria-label="Codice a ${n} cifre">
         <button class="go" type="submit">Sblocca</button>
       </form>
@@ -786,12 +766,15 @@ body.sp-side .sp-ask{left:calc((100% - min(575px,100%)) / 2);width:min(680px,cal
   let Q = {}; try { Q = JSON.parse(localStorage.getItem('wm-coda') || '{}'); } catch (e) {}
   const saveQ = () => { try { localStorage.setItem('wm-coda', JSON.stringify(Q)); } catch (e) {} };
 
+  const zona = () => macro === 'backup' ? 'backup' : 'anticamera';
+  const waiting = st => Object.values(S().indice.schede || {}).filter(c => c.stato === st && !WM.decisione(c.id));
   function model() {
-    const pend = Object.values(S().indice.schede || {}).filter(c => c.stato === 'anticamera' && !WM.decisione(c.id));
+    const pend = waiting(zona());
     const byId = Object.fromEntries(pend.map(c => [c.id, c]));
     for (const id in Q) if (!byId[id]) delete Q[id];
     const temi = [], seen = new Set();
     for (const t of (S().temi && S().temi.temi) || []) {
+      if ((t.zona || '') !== (zona() === 'backup' ? 'backup' : '')) continue;
       const schede = t.schede.map(id => byId[id]).filter(Boolean);
       if (!schede.length) continue;
       schede.forEach(c => seen.add(c.id));
@@ -823,15 +806,18 @@ body.sp-side .sp-ask{left:calc((100% - min(575px,100%)) / 2);width:min(680px,cal
   function build() {
     M = model(); nodes = []; cats = [];
     world.innerHTML = '<svg id="sp-lines"></svg>';
-    for (const m of ['lavoro', 'vita']) {
-      const names = ordine()[m].filter(k => M.temi.some(t => t.macro === m && t.comp === k));
-      const ring = names.length > 4 ? 560 : 430;
-      names.forEach((name, i) => {
-        const ts = M.temi.filter(t => t.macro === m && t.comp === name).sort((a, b) => b.voto - a.voto);
+    const zones = macro === 'backup' ? [['backup', [...ordine().lavoro.map(k => ['lavoro', k]), ...ordine().vita.map(k => ['vita', k])]]]
+      : [['lavoro', ordine().lavoro.map(k => ['lavoro', k])], ['vita', ordine().vita.map(k => ['vita', k])]];
+    for (const [m, pairs] of zones) {
+      const present = pairs.filter(([mm, k]) => M.temi.some(t => t.macro === mm && t.comp === k));
+      const ring = present.length > 7 ? 720 : present.length > 4 ? 560 : 430;
+      present.forEach(([mm, name], i) => {
+        const ts = M.temi.filter(t => t.macro === mm && t.comp === name).sort((a, b) => b.voto - a.voto);
         const all = ts.flatMap(t => t.schede).sort((a, b) => (b.voto || 0) - (a.voto || 0));
-        const a = -Math.PI / 2 + i * 2 * Math.PI / names.length;
-        const cat = add('cat', `${deck(all)}<div class="lab2"><h3>${esc(name)}${badge(all[0].voto)}</h3><div class="m">${ts.length} ${ts.length === 1 ? 'tema' : 'temi'} · ${all.length} ${all.length === 1 ? 'contenuto' : 'contenuti'}</div></div>`,
-          'sp-fan', {name, macro: m, home: [ring * Math.cos(a), ring * Math.sin(a)], themes: []});
+        const a = -Math.PI / 2 + i * 2 * Math.PI / present.length;
+        const label = m === 'backup' ? `${mm === 'lavoro' ? 'Lavoro' : 'Vita'} · ` : '';
+        const cat = add('cat', `${deck(all)}<div class="lab2"><h3>${esc(name)}${badge(all[0].voto)}</h3><div class="m">${label}${ts.length} ${ts.length === 1 ? 'tema' : 'temi'} · ${all.length} ${all.length === 1 ? 'contenuto' : 'contenuti'}</div></div>`,
+          'sp-fan', {name, key: mm + ':' + name, macro: m, home: [ring * Math.cos(a), ring * Math.sin(a)], themes: []});
         cats.push(cat);
         ts.forEach(t => {
           const th = add('theme', `${deck(t.schede, true)}<div class="lab2"><h3>${esc(t.nome)}${badge(t.voto)}</h3><div class="m">${t.schede.length} ${t.schede.length === 1 ? 'contenuto' : 'contenuti'}</div></div>`, 'sp-fan tema', {t, parent: cat, cards: []});
@@ -839,9 +825,9 @@ body.sp-side .sp-ask{left:calc((100% - min(575px,100%)) / 2);width:min(680px,cal
           t.schede.forEach(c => th.cards.push(add('card', cardHtml(c), 'sp-card', {c, parent: th})));
         });
       });
-      const mac = el('div', 'sp-macro', m.toUpperCase()); mac.dataset.m = m; world.appendChild(mac);
+      const mac = el('div', 'sp-macro', m === 'backup' ? 'OLD BACKUP' : m.toUpperCase()); mac.dataset.m = m; world.appendChild(mac);
     }
-    if (openCat && !cats.find(c => c.name === openCat && c.macro === macro)) { openCat = null; openTheme = null; }
+    if (openCat && !cats.find(c => c.key === openCat && c.macro === macro)) { openCat = null; openTheme = null; }
     if (openTheme && !nodes.find(n => n.kind === 'theme' && n.t.id === openTheme)) openTheme = null;
     if (search) runSearch(search.q, true);
     hydrateBg(world);
@@ -853,7 +839,7 @@ body.sp-side .sp-ask{left:calc((100% - min(575px,100%)) / 2);width:min(680px,cal
   function layout() {
     const lines = [];
     for (const cat of cats) {
-      const [cx, cy] = cat.home, isOpen = cat.name === openCat && cat.macro === macro && !search;
+      const [cx, cy] = cat.home, isOpen = cat.key === openCat && cat.macro === macro && !search;
       place(cat, cx, cy, 1.5);
       cls(cat, !!search || cat.macro !== macro || (!!openCat && !isOpen), isOpen && !!openTheme);
       const out = Math.atan2(cy, cx), nt = cat.themes.length;
@@ -897,7 +883,7 @@ body.sp-side .sp-ask{left:calc((100% - min(575px,100%)) / 2);width:min(680px,cal
   const bbox = (list, r) => { const xs = list.map(n => n.x), ys = list.map(n => n.y); return [Math.min(...xs) - r, Math.min(...ys) - r, Math.max(...xs) + r, Math.max(...ys) + r]; };
   function focus(animate) {
     if (search && search.cards.length) return fit(bbox([search, ...search.cards], 200), animate);
-    const cat = cats.find(c => c.name === openCat && c.macro === macro), th = cat && cat.themes.find(t => t.t.id === openTheme);
+    const cat = cats.find(c => c.key === openCat && c.macro === macro), th = cat && cat.themes.find(t => t.t.id === openTheme);
     if (th) return fit(bbox(innerWidth < 700 ? [th, ...th.cards] : [cat, th, ...th.cards], 190), animate);  // on a phone: the cards, the parent is a swipe away
     if (cat) return fit(bbox([cat, ...cat.themes], 230), animate);
     const vis = cats.filter(c => c.macro === macro);
@@ -907,14 +893,15 @@ body.sp-side .sp-ask{left:calc((100% - min(575px,100%)) / 2);width:min(680px,cal
 
   /* ---------- interfaccia fissa ---------- */
   function hud() {
-    const count = m => M.pend.filter(c => macroOf(c) === m).length;
-    root.querySelector('.sp-seg').innerHTML = [['lavoro', 'Lavoro'], ['vita', 'Vita']].map(([k, l]) => `<button type="button" data-sp-macro="${k}" class="${k === macro ? 'on' : ''}">${l}<i>${count(k)}</i></button>`).join('');
+    const ant = waiting('anticamera'), count = m => m === 'backup' ? waiting('backup').length : ant.filter(c => macroOf(c) === m).length;
+    root.querySelector('.sp-seg').innerHTML = [['lavoro', 'Lavoro'], ['vita', 'Vita'], ['backup', 'Old backup']].filter(([k]) => k !== 'backup' || count(k))
+      .map(([k, l]) => `<button type="button" data-sp-macro="${k}" class="${k === macro ? 'on' : ''}">${l}<i>${count(k)}</i></button>`).join('');
     root.querySelector('.sp-coda b').textContent = Object.keys(Q).length;
     const arr = arriviList(), wait = arr.filter(a => !a.esito || a.esito.stato === 'errore' && Date.now() - +a.id < 3 * 864e5).length;
     const ab = root.querySelector('.sp-arr'); ab.hidden = !arr.length; ab.querySelector('b').textContent = wait; ab.querySelector('b').style.display = wait ? '' : 'none';
-    const b = [`<button type="button" data-sp-up="0" class="${!openCat && !search ? 'on' : ''}">${macro === 'lavoro' ? 'Lavoro' : 'Vita'}</button>`];
+    const b = [`<button type="button" data-sp-up="0" class="${!openCat && !search ? 'on' : ''}">${{lavoro: 'Lavoro', vita: 'Vita', backup: 'Old backup'}[macro]}</button>`];
     if (search) b.push(`<button type="button" class="on" data-sp-up="9">«${esc(cut(search.q, 36))}»</button>`);
-    else if (openCat) { b.push(`<button type="button" data-sp-up="1" class="${openTheme ? '' : 'on'}">${esc(openCat)}</button>`);
+    else if (openCat) { b.push(`<button type="button" data-sp-up="1" class="${openTheme ? '' : 'on'}">${esc(openCat.split(':')[1])}</button>`);
       const th = nodes.find(n => n.kind === 'theme' && n.t.id === openTheme); if (th) b.push(`<button type="button" class="on" data-sp-up="2">${esc(th.t.nome)}</button>`); }
     else if (M.pend.length) b.push(`<button type="button" data-sp-seq>Una alla volta →</button>`);
     root.querySelector('.sp-crumb').innerHTML = b.join('');
@@ -922,10 +909,11 @@ body.sp-side .sp-ask{left:calc((100% - min(575px,100%)) / 2);width:min(680px,cal
 
   /* ---------- navigazione ---------- */
   function clearSearch() { if (!search) return; [search, ...search.cards].forEach(n => { n.el.remove(); nodes = nodes.filter(x => x !== n); }); search = null; }
-  function openC(name) { clearSearch(); openCat = name; openTheme = null; layout(); focus(); }
+  function openC(key) { clearSearch(); openCat = key; openTheme = null; layout(); focus(); }
   function openT(id) { openTheme = id; layout(); focus(); }
   function up(level) { if (level === 9) return; clearSearch(); if (level < 2) openTheme = null; if (level < 1) openCat = null; layout(); focus(); }
-  function setMacro(m) { macro = m; clearSearch(); openCat = null; openTheme = null; layout(); focus(); }
+  function setMacro(m) { const rebuild = (m === 'backup') !== (macro === 'backup'); macro = m; clearSearch(); openCat = null; openTheme = null;
+    if (rebuild) { world.classList.add('still'); build(); layout(); focus(false); requestAnimationFrame(() => requestAnimationFrame(() => world.classList.remove('still'))); } else { layout(); focus(); } }
 
   /* ---------- ricerca: per ora parole chiave fra le schede in attesa ---------- */
   const STOP = new Set('per con che una uno del della delle dei degli gli alla alle nel nella sul sulla sui come cosa cose roba serve servono servirebbe bisogno voglio vorrei qualcosa sono fare fatto miei mie mio mia questo questa quello quella anche più meno tutto tutti dove quando'.split(' '));
@@ -971,6 +959,7 @@ body.sp-side .sp-ask{left:calc((100% - min(575px,100%)) / 2);width:min(680px,cal
       <div class="bigimg"${bg(c)}>${letter(c)}</div>
       <div class="src" style="margin-top:14px">${esc([c.tipo, compOf(c), t && t.nome].filter(Boolean).join(' · '))}</div><h2>${esc(c.titolo)}</h2>
       <div class="why">${badge(c.voto)}<span>${esc(c.voto_perche || 'Il voto arriva al prossimo giro del Mac')}</span></div>
+      ${c.leggera ? `<p class="muted" style="font-size:13px;margin:8px 0 0">Scheda leggera dall'archivio «${esc(c.archivio || '')}»: non ancora studiata per intero.</p>` : ''}
       <span class="lab">In breve</span>${c.idea ? `<div class="idea">${esc(c.idea)}</div>` : ''}${(c.punti || []).length ? `<ul>${c.punti.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
       ${c.perche ? `<span class="lab">Cosa c'entra con te</span><div style="font:350 15px/1.45 var(--sans)">${esc(c.perche)}</div>` : ''}
       ${c.autore ? `<div class="muted" style="font-size:13px;margin-top:8px">Da ${esc(c.autore)}</div>` : ''}
@@ -1025,7 +1014,7 @@ body.sp-side .sp-ask{left:calc((100% - min(575px,100%)) / 2);width:min(680px,cal
     const n = target.closest('#sp-world .n');
     if (!n) { if (search) return up(0); if (openTheme) return up(1); if (openCat) return up(0); return; }
     const x = n._n;
-    if (x.kind === 'cat') return x.name === openCat ? up(openTheme ? 1 : 0) : openC(x.name);
+    if (x.kind === 'cat') return x.key === openCat ? up(openTheme ? 1 : 0) : openC(x.key);
     if (x.kind === 'theme') return x.t.id === openTheme ? up(1) : openT(x.t.id);
     if (x.kind === 'card') return cardPanel(x.c);
   }
@@ -1097,7 +1086,7 @@ body.sp-side .sp-ask{left:calc((100% - min(575px,100%)) / 2);width:min(680px,cal
 </script>
 <script>
 const SEAL = 'sigillo.png';
-const ANTICAMERA = 'Anticamera';  // il nome della schermata con lo spazio: cambiarlo qui
+const ANTICAMERA = 'Anticonoscenza';  // il nome della schermata con lo spazio: cambiarlo qui
 const AREE = {marketing: 'Marketing', sales: 'Sales', content: 'Content', storytelling: 'Storytelling', fitness: 'Fitness', varie: 'Varie'};
 const REGIONI = {content: ['Contenuti', 84, 84], storytelling: ['Racconto', 182, 56], marketing: ['Marketing', 284, 86],
   varie: ['Mente', 178, 180], fitness: ['Corpo', 76, 264], sales: ['Vendite', 284, 262]};
@@ -1269,7 +1258,7 @@ function decidedBlock(c, d) {
 
 function viewPezzo(id, seq) {
   const c = card(id);
-  if (!c) return `<div class="nav"><a href="#anticamera">‹ Anticamera</a><span></span></div><div class="empty"><b>Scheda non trovata</b></div>`;
+  if (!c) return `<div class="nav"><a href="#anticamera">‹ ${ANTICAMERA}</a><span></span></div><div class="empty"><b>Scheda non trovata</b></div>`;
   const d = WM.decisione(id);
   const queue = pending();
   const pos = queue.findIndex(x => x.id === id);
@@ -1277,7 +1266,7 @@ function viewPezzo(id, seq) {
   const back = seq ? '#anticamera' : (history.state && history.state.from) || '#anticamera';
   const sugText = c.consiglio === 'costruisci' && c.cantiere ? `Da costruire, nel cantiere «${esc(c.cantiere)}»${c.passo ? `: ${esc(c.passo)}` : ''}`
     : {contesto: 'Da tenere sulla mappa del Contesto', tieni: 'Da tenere come riferimento', scarta: 'Da scartare', costruisci: 'Da costruire'}[c.consiglio] || '';
-  return `<div class="p"><div class="nav"><a href="${back}" style="text-decoration:none">‹ ${seq ? 'Anticamera' : 'Indietro'}</a><span>${!d && pos >= 0 ? `${pos + 1} di ${queue.length}` : ''}</span></div>
+  return `<div class="p"><div class="nav"><a href="${back}" style="text-decoration:none">‹ ${seq ? ANTICAMERA : 'Indietro'}</a><span>${!d && pos >= 0 ? `${pos + 1} di ${queue.length}` : ''}</span></div>
     ${c.img ? pic(c) : ''}
     <div class="art"><div class="src">${srcLine(c)}</div>
     <h1>${esc(c.titolo)}</h1>
@@ -1286,7 +1275,7 @@ function viewPezzo(id, seq) {
     ${c.perche ? `<div class="why2"><span class="lab">Cosa c'entra con te</span>${esc(c.perche)}${sugText && !d ? `<p><b style="font-weight:500">WiseMan:</b> ${sugText}</p>` : ''}</div>` : ''}
     <div class="links"><button type="button" id="leggi">Leggi la nota completa</button>${c.fonte ? `<a href="${esc(c.fonte)}" target="_blank" rel="noopener">L'originale ↗</a>` : ''}</div>
     <div id="nota"></div>
-    ${d ? decidedBlock(c, d) + (next ? `<button type="button" class="next" data-go="#pezzo/${next.id}${seq ? '?seq' : ''}"><div><div class="lab">Prossima</div><h4>${esc(next.titolo)}</h4></div><span class="arr">→</span></button>` : '<div class="vow"><img src="' + SEAL + '" alt="">Anticamera vuota: hai deciso tutto.</div>') : ''}
+    ${d ? decidedBlock(c, d) + (next ? `<button type="button" class="next" data-go="#pezzo/${next.id}${seq ? '?seq' : ''}"><div><div class="lab">Prossima</div><h4>${esc(next.titolo)}</h4></div><span class="arr">→</span></button>` : '<div class="vow"><img src="' + SEAL + '" alt="">' + ANTICAMERA + ' vuota: hai deciso tutto.</div>') : ''}
     </div></div>`;
 }
 const decBar = c => `<div class="decbar" data-card="${c.id}"><div><textarea id="commento" placeholder="Un pensiero tuo, se vuoi" rows="1"></textarea>
@@ -1381,7 +1370,7 @@ function viewArchivio() {
     <div id="arows">${archRows(rows)}</div>`;
 }
 const archRows = rows => rows.length ? rows.map(([c, d]) => `<button type="button" class="ar" data-go="#pezzo/${c.id}">${d.decisione === 'scarta' ? '<span class="x">✕</span>' : `<img src="${SEAL}" alt="">`}<div><h4>${esc(c.titolo)}</h4><p>${esc(AREE[c.area] || c.area)}${c.tipo ? ' · ' + esc(c.tipo) : ''} · ${short(d.quando || c.arrivo)}${d.pending ? ' · in partenza' : !d.applied ? ' · al prossimo giro' : ''}</p></div><span class="d">${d.decisione === 'costruisci' ? 'Cantiere' : DEC[d.decisione]}</span></button>`).join('')
-  : `<div class="empty">${archQ || archArea ? 'Niente con questi filtri.' : archDrop ? 'Nessuna scheda scartata.' : '<b>Ancora niente</b>Quello che sigilli nell\'Anticamera finisce qui.'}</div>`;
+  : `<div class="empty">${archQ || archArea ? 'Niente con questi filtri.' : archDrop ? 'Nessuna scheda scartata.' : '<b>Ancora niente</b>Quello che sigilli nell\'' + ANTICAMERA + ' finisce qui.'}</div>`;
 
 /* ---------- router ---------- */
 const TABS = [['anticamera', ANTICAMERA], ['cantieri', 'Cantieri'], ['contesto', 'Contesto'], ['archivio', 'Archivio']];
