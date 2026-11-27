@@ -46,8 +46,6 @@ img{display:block}
 .empty b{display:block;font:400 22px/1.2 var(--serif);color:var(--ink);margin-bottom:6px;font-weight:400}
 .vow{display:flex;gap:10px;align-items:center;justify-content:center;padding:22px 20px;font:400 17px var(--serif);color:var(--muted);text-align:left}
 .vow img{width:26px;height:26px;transform:rotate(-8deg);flex:none}
-.sealmark{display:inline-flex;align-items:center;gap:6px;font:500 10.5px var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--red)}
-.sealmark img{width:22px;height:22px;transform:rotate(-8deg)}
 
 /* tab */
 .tabs{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--paper);border-top:1px solid var(--rule);padding-bottom:var(--bot)}
@@ -65,31 +63,6 @@ img{display:block}
 .leg dt{font:400 21px/1.1 var(--serif);margin:13px 0 3px}
 .leg dd{margin:0;padding-bottom:13px;border-bottom:1px solid var(--rule);font:350 13px/1.4 var(--sans);color:var(--muted)}
 .leg p{margin:12px 0 0;font:350 12px/1.4 var(--sans);color:var(--red)}
-
-/* edizione */
-.bar{display:flex;align-items:center;gap:10px;padding:14px 18px 12px;border-bottom:1px solid var(--ink)}
-.bar img{width:34px;height:34px;transform:rotate(-6deg)}
-.bar .mast{flex:1;font:400 30px var(--serif);letter-spacing:-.01em}
-.bar .meta{font:500 10px/1.3 var(--sans);letter-spacing:.1em;text-transform:uppercase;text-align:right;color:var(--muted)}
-.edn{display:flex;justify-content:space-between;gap:12px;padding:9px 18px;border-bottom:1px solid var(--rule);font:500 11px var(--sans);letter-spacing:.08em;text-transform:uppercase}
-.edn a{text-decoration:none;color:var(--muted);padding:4px 0}.edn a.r{margin-left:auto;text-align:right}
-.kick{padding:12px 18px 13px;font:500 12px var(--sans);letter-spacing:.06em;color:var(--red);text-transform:uppercase}
-.hero .img{aspect-ratio:4/3.5;margin-bottom:15px}
-.hero .tx{padding:0 18px;position:relative}
-.hero h2{font:400 34px/1.03 var(--serif);margin:0 0 10px;letter-spacing:-.01em}
-.stand{font:350 16px/1.5 var(--sans);margin:0 0 10px}
-.wm{font:350 13.5px/1.45 var(--sans);color:var(--muted);margin:0 0 15px;padding-left:10px;border-left:2px solid var(--red)}
-.wm i{font-style:normal;font-weight:500;color:var(--ink)}
-.duo{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:20px 18px 0;border-top:1px solid var(--rule);margin-top:22px}
-.duo .img{aspect-ratio:4/5;border-radius:6px;margin-bottom:9px}
-.duo h3{font:400 20px/1.1 var(--serif);margin:0}
-.brevi{margin:24px 18px 0;border-top:1px solid var(--ink);padding-top:12px}
-.brevi h4{margin:0 0 2px;font:500 11px var(--sans);letter-spacing:.14em;text-transform:uppercase}
-.row{display:flex;gap:12px;align-items:center;padding:11px 0;border-bottom:1px solid var(--rule)}
-.row .t{width:64px;height:64px;flex:none;border-radius:6px;overflow:hidden}
-.row h3{font:400 19px/1.12 var(--serif);margin:0}
-.row .src{margin-bottom:4px;font-size:9.5px}
-.row .note{font:350 12.5px var(--sans);color:var(--muted);margin-top:4px}
 
 /* pezzo */
 .p .img{aspect-ratio:4/3;margin:0 0 16px}
@@ -1294,65 +1267,14 @@ function decidedBlock(c, d) {
     ${d.pending ? `<p class="muted" style="font-size:13px;margin:4px 0 10px">Parte fra pochi secondi. <button type="button" data-undo="${c.id}" style="text-decoration:underline">Annulla</button></p>` : ''}</div>`;
 }
 
-function viewEdizione(data) {
-  const last = S().edizione, past = data && (!last || data !== last.data);
-  const ed = past ? WM.edizione(data) : last;
-  if (past && !ed) return `${barHtml({data})}${edNav(data)}<div class="empty">Apro l'edizione…</div>`;
-  if (past && !ed.data) return `${barHtml({data})}${edNav(data)}<div class="empty"><b>Non riesco ad aprirla</b>${ed._err === 'offline' ? 'Serve la rete la prima volta.' : 'Questa edizione non c\'è.'}</div>`;
-  if (!ed || !ed.data) return `${barHtml()}<div class="empty"><b>La prima edizione arriva domattina</b>Alle 7 WiseMan mette insieme quello che hai mandato su Telegram. Intanto trovi tutto nell'Anticamera.</div>`;
-  const ids = [...(ed.nuovi || [])].filter(card);
-  const again = (ed.riproposte || []).filter(card);
-  const open = card(ed.apertura) || card(ids[0]) || card(again[0]);
-  const PRI = {costruisci: 0, contesto: 1, tieni: 2, scarta: 3};
-  const rest = ids.concat(again).filter(id => !open || id !== open.id).map(card)
-    .sort((a, b) => (PRI[a.consiglio] ?? 2) - (PRI[b.consiglio] ?? 2) || b.arrivo.localeCompare(a.arrivo));
-  const duo = rest.filter(c => c.img).slice(0, 2), brevi = rest.filter(c => !duo.includes(c));
-  const k = pending().length;
-  return `${barHtml(ed)}${edNav(ed.data)}
-    <div class="kick">${ids.length} ${ids.length === 1 ? 'contenuto nuovo' : 'contenuti nuovi'} · ${k} da decidere</div>
-    ${open ? hero(open, ed) : ''}
-    ${duo.length ? `<div class="duo">${duo.map(c => `<a href="#pezzo/${c.id}" style="text-decoration:none">${pic(c)}<div class="src">${esc(AREE[c.area] || '')} · ${esc(c.tipo)}</div><h3>${esc(c.titolo)}</h3>${stateMark(c)}</a>`).join('')}</div>` : ''}
-    ${brevi.length ? `<section class="brevi"><h4>In breve</h4>${brevi.map(c => `<a class="row" href="#pezzo/${c.id}" style="text-decoration:none">${pic(c, 't img')}<div><div class="src">${srcLine(c)}</div><h3>${esc(c.titolo)}</h3>${again.includes(c.id) ? '<div class="note">Ancora in anticamera: te la ripropongo una volta</div>' : ''}${stateMark(c)}</div></a>`).join('')}</section>` : ''}
-    <div class="vow"><img src="${SEAL}" alt="">Niente entra nel Second Brain senza il tuo sì.</div>`;
-}
-// frecce fra le edizioni: la precedente e la successiva (o Oggi)
-function edNav(data) {
-  const all = Object.keys(S().edizioni || {}).sort(), last = S().edizione && S().edizione.data;
-  if (last && !all.includes(last)) all.push(last);
-  const i = all.indexOf(data);
-  const prev = i > 0 ? all[i - 1] : (i < 0 ? all.filter(x => x < data).pop() : null);
-  const next = i >= 0 ? all[i + 1] : all.find(x => x > data);
-  if (!prev && !next) return '';
-  const day = x => { if (x === today()) return 'Oggi'; if (x === addDays(today(), -1)) return 'Ieri'; const d = new Date(x + 'T12:00:00'); return `${GG[d.getDay()]} ${d.getDate()} ${MM[d.getMonth()]}`; };
-  return `<nav class="edn">${prev ? `<a href="#edizione/${prev}">‹ ${day(prev)}</a>` : ''}${next ? `<a class="r" href="${next === last ? '#edizione' : '#edizione/' + next}">${day(next)} ›</a>` : ''}</nav>`;
-}
-function stateMark(c) {
-  const d = WM.decisione(c.id); if (!d) return '';
-  return d.decisione === 'scarta' ? '<div class="note">Scartata</div>' : `<div class="sealmark" style="margin-top:6px"><img src="${SEAL}" alt="">${DEC[d.decisione]}</div>`;
-}
-function barHtml(ed) {
-  const d = ed && ed.data ? new Date(ed.data + 'T12:00:00') : new Date();
-  return `<div class="bar"><img src="${SEAL}" alt=""><span class="mast">WiseMan</span><span class="meta">${GG[d.getDay()]} ${d.getDate()} ${MM[d.getMonth()]}${ed && ed.numero ? `<br>N. ${ed.numero}` : ''}</span></div>`;
-}
-function hero(c, ed) {
-  const d = WM.decisione(c.id);
-  return `<article class="hero"><a href="#pezzo/${c.id}">${pic(c)}</a>
-    <div class="tx" data-card="${c.id}"><div class="src">${srcLine(c)}</div>
-    <a href="#pezzo/${c.id}" style="text-decoration:none"><h2>${esc(c.titolo)}</h2></a>
-    ${c.idea ? `<p class="stand">${esc(c.idea)}</p>` : ''}
-    ${ed.perche_apertura ? `<p class="wm"><i>Perché in apertura:</i> ${esc(ed.perche_apertura)}</p>` : ''}
-    ${d ? stateMark(c) : actsHtml(c)}</div></article>`;
-}
-const actsHtml = c => `<div class="acts">${Object.entries(DEC).map(([k, l]) => `<button type="button" data-dec="${k}" data-id="${c.id}" class="${k === c.consiglio ? 'sug' : ''}">${l}</button>`).join('')}</div>`;
-
 function viewPezzo(id, seq) {
   const c = card(id);
-  if (!c) return `<div class="nav"><a href="#edizione">‹ Edizione</a><span></span></div><div class="empty"><b>Scheda non trovata</b></div>`;
+  if (!c) return `<div class="nav"><a href="#anticamera">‹ Anticamera</a><span></span></div><div class="empty"><b>Scheda non trovata</b></div>`;
   const d = WM.decisione(id);
   const queue = pending();
   const pos = queue.findIndex(x => x.id === id);
   const next = queue.find(x => x.id !== id);
-  const back = seq ? '#anticamera' : (history.state && history.state.from) || '#edizione';
+  const back = seq ? '#anticamera' : (history.state && history.state.from) || '#anticamera';
   const sugText = c.consiglio === 'costruisci' && c.cantiere ? `Da costruire, nel cantiere «${esc(c.cantiere)}»${c.passo ? `: ${esc(c.passo)}` : ''}`
     : {contesto: 'Da tenere sulla mappa del Contesto', tieni: 'Da tenere come riferimento', scarta: 'Da scartare', costruisci: 'Da costruire'}[c.consiglio] || '';
   return `<div class="p"><div class="nav"><a href="${back}" style="text-decoration:none">‹ ${seq ? 'Anticamera' : 'Indietro'}</a><span>${!d && pos >= 0 ? `${pos + 1} di ${queue.length}` : ''}</span></div>
@@ -1373,7 +1295,7 @@ const decBar = c => `<div class="decbar" data-card="${c.id}"><div><textarea id="
 function viewAnticamera() { return '<div id="spazio-root"></div>'; }  // lo spazio: spazio.js
 const rowIt = (c, done) => `<div class="it-wrap">${done ? '' : `<div class="behind"><button type="button" data-dec="tieni" data-id="${c.id}">Tieni</button><button type="button" data-dec="scarta" data-id="${c.id}">Scarta</button></div>`}
   <div class="it${done ? ' decided' : ''}" data-card="${c.id}" data-go="#pezzo/${c.id}">${pic(c, 't img')}<div><div class="src">${srcLine(c)}</div><h3>${esc(c.titolo)}</h3>
-  ${done ? `<div class="note">${DEC[WM.decisione(c.id).decisione]} · <button type="button" data-undo="${c.id}" style="text-decoration:underline">Annulla</button></div>` : c.riproposta ? '<div class="note">Te l\'ho riproposta in edizione</div>' : ''}</div></div></div>`;
+  ${done ? `<div class="note">${DEC[WM.decisione(c.id).decisione]} · <button type="button" data-undo="${c.id}" style="text-decoration:underline">Annulla</button></div>` : ''}</div></div></div>`;
 
 function viewCantieri() {
   const t = today();
@@ -1459,28 +1381,30 @@ function viewArchivio() {
     <div id="arows">${archRows(rows)}</div>`;
 }
 const archRows = rows => rows.length ? rows.map(([c, d]) => `<button type="button" class="ar" data-go="#pezzo/${c.id}">${d.decisione === 'scarta' ? '<span class="x">✕</span>' : `<img src="${SEAL}" alt="">`}<div><h4>${esc(c.titolo)}</h4><p>${esc(AREE[c.area] || c.area)}${c.tipo ? ' · ' + esc(c.tipo) : ''} · ${short(d.quando || c.arrivo)}${d.pending ? ' · in partenza' : !d.applied ? ' · al prossimo giro' : ''}</p></div><span class="d">${d.decisione === 'costruisci' ? 'Cantiere' : DEC[d.decisione]}</span></button>`).join('')
-  : `<div class="empty">${archQ || archArea ? 'Niente con questi filtri.' : archDrop ? 'Nessuna scheda scartata.' : '<b>Ancora niente</b>Quello che sigilli nell\'Edizione o nell\'Anticamera finisce qui.'}</div>`;
+  : `<div class="empty">${archQ || archArea ? 'Niente con questi filtri.' : archDrop ? 'Nessuna scheda scartata.' : '<b>Ancora niente</b>Quello che sigilli nell\'Anticamera finisce qui.'}</div>`;
 
 /* ---------- router ---------- */
-const TABS = [['edizione', 'Edizione'], ['anticamera', ANTICAMERA], ['cantieri', 'Cantieri'], ['contesto', 'Contesto'], ['archivio', 'Archivio']];
+const TABS = [['anticamera', ANTICAMERA], ['cantieri', 'Cantieri'], ['contesto', 'Contesto'], ['archivio', 'Archivio']];
 let lastRoute = '';
 let origin = '';  // l'ultima schermata che non è una scheda: dove riporta «Indietro»
 function route() {
-  const h = (location.hash || '#edizione').slice(1);
+  const h = (location.hash || '#anticamera').slice(1);
   const [name, rest] = h.split('/');
   const [id, qs] = (rest || '').split('?');
-  return {name: name || 'edizione', id, seq: qs === 'seq'};
+  // un indirizzo che non c'è più (#edizione, dai vecchi messaggi del bot) porta all'anticamera
+  const known = name === 'pezzo' || TABS.some(([t]) => t === name);
+  return {name: known ? name : 'anticamera', id, seq: qs === 'seq'};
 }
 function render(keepScroll) {
   const r = route(), key = location.hash;
   const y = scrollY;
   $$('.decbar').forEach(x => x.remove());
-  // la scheda ricorda da dove ci sei arrivato (un'edizione passata, l'archivio...): resta scritto sulla sua voce di cronologia
-  if (r.name !== 'pezzo') origin = key || '#edizione';
+  // la scheda ricorda da dove ci sei arrivato (l'anticamera, l'archivio...): resta scritto sulla sua voce di cronologia
+  if (r.name !== 'pezzo') origin = key || '#anticamera';
   else if (origin && !(history.state && history.state.from)) history.replaceState({from: origin}, '');
   let html;
   if (r.name === 'pezzo') html = viewPezzo(r.id, r.seq);
-  else html = ({edizione: () => viewEdizione(r.id), anticamera: viewAnticamera, cantieri: viewCantieri, contesto: viewContesto, archivio: viewArchivio}[r.name] || viewEdizione)();
+  else html = ({anticamera: viewAnticamera, cantieri: viewCantieri, contesto: viewContesto, archivio: viewArchivio}[r.name] || viewAnticamera)();
   const typing = document.activeElement && document.activeElement.id === 'q';
   if (typing && r.name === 'archivio') { const box = $('#arows'); if (box) { box.outerHTML = `<div id="arows">${archRows(cards().map(c => [c, WM.decisione(c.id)]))}</div>`; } }
   if (r.name !== 'anticamera') Spazio.unmount();
