@@ -457,7 +457,7 @@ window.WM = (() => {
   /* ---------- avvio ---------- */
   let fatalFn = () => {};
   const fatal = e => fatalFn(e);
-  async function start(onFatal) {
+  async function start(onFatal, onLocal) {
     fatalFn = onFatal || fatalFn;
     try { cfg = JSON.parse(localStorage.getItem(CFG_KEY)) || null; } catch (e) { cfg = null; }
     if (!cfg) cfg = await window.WM_LOCK(); // schermata del codice (lock.js)
@@ -465,6 +465,8 @@ window.WM = (() => {
     const saved = await get('st'); if (saved) st = Object.assign(st, saved);
     outbox = (await get('outbox')) || [];
     emit();
+    // la copia locale basta per aprire l'app (e la finestra di un condiviso) senza aspettare GitHub: su rete lenta il pull può durare
+    if (onLocal) try { onLocal(); } catch (e) { console.error(e); }
     loadFonts().catch(() => {});
     const again = () => { if (document.visibilityState === 'visible') pull().then(flush).catch(e => { if (e.code === 'auth') fatal(e); }); };
     try { await pull(); } catch (e) { if (e.code === 'auth' || !saved) { fatal(e); } }
@@ -1484,8 +1486,12 @@ async function arrivati() {
   if (location.search.includes('condiviso=')) { if (location.search.includes('condiviso=-1')) toast('Non sono riuscito a ricevere quello che hai condiviso');
     history.replaceState(history.state, '', location.pathname + location.hash); }
   if (arrivoAperto) return;
-  const ks = await WM.condivisi(); const k = ks.find(x => true); if (!k) return;
-  const v = await WM.condiviso(k); if (!v || v.nota != null) return;  // con la nota già scritta riparte da solo (data.js)
+  // solo quelli ancora da confermare: quelli con la nota già scritta ripartono da soli (data.js) e non devono
+  // bloccare la finestra per i condivisi dopo (prima si guardava solo il più vecchio e, se era in attesa, niente finestra)
+  const nuovi = [];
+  for (const x of await WM.condivisi()) { const y = await WM.condiviso(x); if (y && y.nota == null) nuovi.push([x, y]); }
+  if (!nuovi.length || arrivoAperto) return;
+  const [k, v] = nuovi[0];
   arrivoAperto = true;
   const what = [v.titolo, v.url || (v.testo || '').match(/https?:\/\/\S+/)?.[0], (v.files || []).map(f => f.nome || f.tipo).join(', ')].filter(Boolean);
   const dim = document.createElement('div'); dim.className = 'dim';
@@ -1494,7 +1500,7 @@ async function arrivati() {
     <div class="lab">Perché lo salvi? (facoltativo)</div><textarea class="field" id="perche-arrivo" rows="3" placeholder="Per esempio: per un progetto o per un cliente"></textarea>
     <button type="button" class="big" id="manda-arrivo"><img src="${SEAL}" alt="">Manda</button>
     <p style="text-align:center;margin:14px 0 0"><button type="button" id="lascia-arrivo" class="muted" style="text-decoration:underline">Lascia perdere</button></p>
-    ${ks.length > 1 ? `<p class="muted" style="text-align:center;font-size:13px">Ne restano altri ${ks.length - 1}</p>` : ''}</div>`;
+    ${nuovi.length > 1 ? `<p class="muted" style="text-align:center;font-size:13px">Ne restano altri ${nuovi.length - 1}</p>` : ''}</div>`;
   const close = () => { dim.remove(); sh.remove(); arrivoAperto = false; setTimeout(arrivati, 300); };
   sh.addEventListener('click', async e => {
     if (e.target.closest('#manda-arrivo')) { const nota = $('#perche-arrivo').value; dim.remove(); sh.remove();
@@ -1509,12 +1515,12 @@ async function arrivati() {
 /* ---------- avvio ---------- */
 addEventListener('hashchange', () => render());
 let renderT = null;
-WM.on(() => { clearTimeout(renderT); renderT = setTimeout(() => { if (!document.querySelector('.sheet') && !Spazio.busy && !(document.activeElement && (/^(commento|q)$/.test(document.activeElement.id) || document.activeElement.closest('.sp-ask, .spanel')))) render(true); }, 60); });
+WM.on(() => { clearTimeout(renderT); renderT = setTimeout(() => { if (!document.querySelector('.sheet') && !Spazio.busy && !(document.activeElement && (/^(commento|q)$/.test(document.activeElement.id) || document.activeElement.closest('.sp-ask, .spanel')))) render(true); arrivati(); }, 60); });
 WM.start(e => {
   app.innerHTML = `<div class="err"><img src="${SEAL}" alt="" style="width:90px;margin:0 auto 10px;transform:rotate(-8deg)"><h1>${e.code === 'auth' ? 'GitHub non accetta la chiave' : 'GitHub non risponde'}</h1>
     <p class="muted">${e.code === 'auth' ? 'Forse è scaduta o non ha più accesso al repository dei dati.' : 'Controlla la connessione e riprova.'}</p>
     <p><button class="pill k" onclick="${e.code === 'auth' ? 'WM.forget();' : ''}location.reload()">${e.code === 'auth' ? 'Sblocca di nuovo' : 'Riprova'}</button></p></div>`;
-}).then(ok => { if (ok) { render(); arrivati(); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') arrivati(); }); } });
+}, () => { render(); arrivati(); }).then(ok => { if (ok) { render(); arrivati(); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') arrivati(); }); } });
 </script>
 <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>
